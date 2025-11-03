@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:14
+    restart: unless-stopped
+    container_name: ${DOCKER_CONTAINER}
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    ports:
+      - "${HOST_PORT}:5432"
+    volumes:
+      - postgres_countries_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - countries-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  
+  etl-app:
+    build:
+      context: ./etl
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["python", "-m", "etl.main"]
+    volumes:
+      - ./etl:/app/etl
+      - ./logs:/app/logs 
+    restart: on-failure
+    networks:
+      - countries-net
+      
+  dashboard:
+    build:
+       context: .
+       dockerfile: dashboard/Dockerfile
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      etl-app:
+        condition: service_completed_successfully
+    ports:
+      - "8050:8050"
+    networks:
+      - countries-net
+    volumes:
+      - ./dashboard/logs:/app/logs
+
+  pgadmin:
+    image: dpage/pgadmin4
+    restart: unless-stopped
+    container_name: pgadmin-de-task
+    environment:
+      - PGADMIN_DEFAULT_EMAIL=${PGADMIN_DEFAULT_EMAIL}
+      - PGADMIN_DEFAULT_PASSWORD=${PGADMIN_DEFAULT_PASSWORD}
+    ports:
+      - "${PGADMIN_PORT}:80"
+    volumes:
+      - pgadmin_countries_data:/var/lib/pgadmin
+    networks:
+      - countries-net
+
+volumes:
+  postgres_countries_data:
+  pgadmin_countries_data:
+
+networks:
+  countries-net:
+    driver: bridge
